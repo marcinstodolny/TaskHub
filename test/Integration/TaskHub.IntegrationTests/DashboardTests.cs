@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using TaskHub.Contracts.Dashboard;
 using TaskHub.Contracts.TaskItem;
 using TaskHub.Contracts.TaskList;
@@ -116,6 +117,50 @@ public sealed class DashboardTests(IntegrationTestFixture fixture)
 
         Assert.Equal(2, summary.RecentActivities.Count);
         Assert.All(summary.RecentActivities, activity => Assert.Equal(taskList.Id, activity.TaskListId));
+    }
+
+    [Fact]
+    public async Task GetDashboardSummary_WithZeroRecentActivityCount_ShouldReturnEmptyActivitiesAndUnchangedCounts()
+    {
+        await fixture.ResetAsync();
+
+        using var client = await fixture.CreateAuthorizedClientAsync();
+        var taskList = await CreateTaskListAsync(client, "Dashboard zero activity limit list");
+        await CreateTaskItemAsync(client, taskList.Id, "Todo task");
+        var inProgressTaskId = await CreateTaskItemAsync(client, taskList.Id, "In progress task");
+        var doneTaskId = await CreateTaskItemAsync(client, taskList.Id, "Done task");
+        var cancelledTaskId = await CreateTaskItemAsync(client, taskList.Id, "Cancelled task");
+
+        await UpdateTaskStatusAsync(client, inProgressTaskId, TaskStatus.InProgress);
+        await UpdateTaskStatusAsync(client, doneTaskId, TaskStatus.Done);
+        await UpdateTaskStatusAsync(client, cancelledTaskId, TaskStatus.Cancelled);
+
+        var controlSummary = await GetDashboardSummaryAsync(client, recentActivityCount: 2);
+
+        Assert.Equal(2, controlSummary.RecentActivities.Count);
+        Assert.Equal(1, controlSummary.TaskListCount);
+        Assert.Equal(4, controlSummary.TotalTaskCount);
+        Assert.Equal(1, controlSummary.TodoCount);
+        Assert.Equal(1, controlSummary.InProgressCount);
+        Assert.Equal(1, controlSummary.DoneCount);
+        Assert.Equal(1, controlSummary.CancelledCount);
+
+        using var response = await client.GetAsync("/api/Dashboard/summary?recentActivityCount=0");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(JsonValueKind.Array, payload.RootElement.GetProperty("recentActivities").ValueKind);
+
+        var summary = await response.Content.ReadFromJsonAsync<DashboardSummaryResponse>();
+        Assert.NotNull(summary);
+        Assert.Empty(summary.RecentActivities);
+        Assert.Equal(controlSummary.TaskListCount, summary.TaskListCount);
+        Assert.Equal(controlSummary.TotalTaskCount, summary.TotalTaskCount);
+        Assert.Equal(controlSummary.TodoCount, summary.TodoCount);
+        Assert.Equal(controlSummary.InProgressCount, summary.InProgressCount);
+        Assert.Equal(controlSummary.DoneCount, summary.DoneCount);
+        Assert.Equal(controlSummary.CancelledCount, summary.CancelledCount);
     }
 
     private static async Task<DashboardSummaryResponse> GetDashboardSummaryAsync(HttpClient client, int? recentActivityCount = null)
